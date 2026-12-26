@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>録音を送る</title>
+<style>
+  body { font-family: sans-serif; text-align: center; margin: 0; padding: 40px 16px; background: #111; color: #eee; }
+  #btn { width: 200px; height: 200px; border-radius: 50%; border: none; font-size: 28px; background: #d33; color: #fff; }
+  #btn.rec { background: #555; }
+  #msg { margin-top: 28px; font-size: 22px; min-height: 1.4em; }
+  #time { margin-top: 12px; font-size: 20px; color: #aaa; }
+</style>
+</head>
+<body>
+<button id="btn">録音</button>
+<div id="time"></div>
+<div id="msg">ボタンを押して話してください</div>
+<script>
+const q = new URLSearchParams(location.hash.slice(1));
+const ENDPOINT = q.get('u') || '';
+const TOKEN = q.get('t') || '';
+const btn = document.getElementById('btn');
+const msg = document.getElementById('msg');
+const timeEl = document.getElementById('time');
+let rec = null, chunks = [], timer = null, started = 0;
+
+btn.onclick = async () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  if (!ENDPOINT || !TOKEN) { msg.textContent = '設定が足りません'; return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    msg.textContent = 'マイクが使えませんでした';
+    return;
+  }
+  chunks = [];
+  rec = new MediaRecorder(stream);
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = async () => {
+    clearInterval(timer);
+    stream.getTracks().forEach(t => t.stop());
+    btn.textContent = '録音';
+    btn.classList.remove('rec');
+    msg.textContent = '送っています…';
+    const blob = new Blob(chunks, { type: rec.mimeType || 'audio/mp4' });
+    const ext = (rec.mimeType || '').includes('webm') ? '.webm' : '.m4a';
+    const b64 = await new Promise(res => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1]);
+      r.readAsDataURL(blob);
+    });
+    try {
+      const body = new URLSearchParams({ token: TOKEN, audio_base64: b64, ext });
+      const resp = await fetch(ENDPOINT, { method: 'POST', body });
+      const data = await resp.json().catch(() => null);
+      msg.textContent = (data && data.ok) ? '送りました' : '送れませんでした。もう一度ボタンを押してください';
+    } catch (e) {
+      msg.textContent = '送れませんでした。もう一度ボタンを押してください';
+    }
+  };
+  rec.start();
+  started = Date.now();
+  btn.textContent = '止める';
+  btn.classList.add('rec');
+  msg.textContent = '録音中です';
+  timer = setInterval(() => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    timeEl.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }, 500);
+};
+</script>
+</body>
+</html>
